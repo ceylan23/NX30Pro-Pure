@@ -8,9 +8,16 @@ name: NX30 Pro 24.10 Clean Build
 #   mediatek/mt7981, board h3c,nx30pro, NMBM small partition ubi 64M).
 # - ONLY additions on top of the base defconfig:
 #   luci-theme-vantage + luci-app-vantage (anothaDev),
-#   luci-app-ttyd + ttyd (web terminal) and luci-app-autoreboot
-#   (scheduled-reboot plugin, user 2026-11-06), with zh-cn i18n.
-# - NOTHING else added: no mosdns/AdGuardHome/smartdns, no fwx,
+#   luci-app-ttyd + ttyd (web terminal), luci-app-autoreboot
+#   (scheduled-reboot plugin, user 2026-11-06) and mosdns +
+#   luci-app-mosdns (user 2026-12-12, for DoH forwarding past
+#   Guangdong Mobile plaintext-DNS interception), with zh-cn i18n.
+#   mosdns binary from the immortalwrt 24.10 feed (5.3.3, known to
+#   build with the feed golang 1.23); luci-app-mosdns + geo2txt
+#   transplanted from sbwml/luci-app-mosdns v5 @a8a6caf and
+#   v2ray-geoip/geosite data packages from sbwml/v2ray-geodata
+#   @2e3845c (neither is in the 24.10 feeds).
+# - NOTHING else added: no AdGuardHome/smartdns, no fwx,
 #   no kmod-mtd-rw, no crontab reboot hack (the autoreboot plugin
 #   covers scheduled reboot).
 # - Base-defconfig bloat removed: passwall / ssr-plus / vssr / rclone /
@@ -55,13 +62,24 @@ jobs:
           ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
           cd openwrt && git rev-parse HEAD
 
-      - name: Add Vantage theme (only source transplant)
+      - name: Add Vantage theme and mosdns LuCI app (source transplants)
         run: |
           cd openwrt
           git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git /tmp/vantage
           mkdir -p package/custom
           cp -r /tmp/vantage/luci-theme-vantage package/custom/luci-theme-vantage
           cp -r /tmp/vantage/luci-app-vantage package/custom/luci-app-vantage
+          # luci-app-mosdns + geo2txt from sbwml (v5 branch, pinned);
+          # the mosdns binary itself comes from the immortalwrt feed.
+          git clone https://github.com/sbwml/luci-app-mosdns.git /tmp/luci-mosdns
+          git -C /tmp/luci-mosdns checkout -q a8a6caffe04167dbb17407a63463eb4ce7243873
+          cp -r /tmp/luci-mosdns/luci-app-mosdns package/custom/luci-app-mosdns
+          cp -r /tmp/luci-mosdns/geo2txt package/custom/geo2txt
+          # v2ray-geoip / v2ray-geosite data packages (luci-app-mosdns deps)
+          git clone https://github.com/sbwml/v2ray-geodata.git /tmp/v2ray-geodata
+          git -C /tmp/v2ray-geodata checkout -q 2e3845caae172326f02b3406048c7a3613f3dee5
+          cp -r /tmp/v2ray-geodata package/custom/v2ray-geodata
+          rm -rf package/custom/v2ray-geodata/.git
           ls package/custom
 
       - name: Update and install feeds
@@ -94,15 +112,19 @@ jobs:
           echo "CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-autoreboot=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_mosdns=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-mosdns=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-mosdns-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-base-zh-cn=y" >> .config
           make defconfig
           echo "--- config check (any missing line fails the build) ---"
           grep -q "DEVICE_h3c_nx30pro=y" .config
           for s in kmod-mt_wifi kmod-mediatek_hnat kmod-warp luci-app-turboacc-mtk luci-app-mtwifi-cfg \
-                   luci-theme-vantage luci-app-vantage luci-app-ttyd ttyd luci-app-autoreboot; do
+                   luci-theme-vantage luci-app-vantage luci-app-ttyd ttyd luci-app-autoreboot \
+                   mosdns luci-app-mosdns v2ray-geoip v2ray-geosite geo2txt; do
             grep -q "CONFIG_PACKAGE_$s=y" .config || { echo "MISSING $s"; exit 1; }
           done
-          if grep -qE "PACKAGE_(luci-app-fwx|fwxd|kmod-fwx|mosdns|luci-app-mosdns|adguardhome|luci-app-adguardhome|smartdns|luci-app-smartdns|luci-app-passwall|luci-app-ssr-plus|luci-theme-argon|kmod-mtd-rw)=y" .config; then echo "ERROR: non-clean package selected"; exit 1; fi
+          if grep -qE "PACKAGE_(luci-app-fwx|fwxd|kmod-fwx|adguardhome|luci-app-adguardhome|smartdns|luci-app-smartdns|luci-app-passwall|luci-app-ssr-plus|luci-theme-argon|kmod-mtd-rw)=y" .config; then echo "ERROR: non-clean package selected"; exit 1; fi
           echo "clean check OK"
 
       - name: Download package
@@ -131,12 +153,12 @@ jobs:
           mkdir -p $GITHUB_WORKSPACE/firmware
           cp *h3c_nx30pro*squashfs-factory.bin *h3c_nx30pro*squashfs-sysupgrade.bin sha256sums.txt $GITHUB_WORKSPACE/firmware/
           cp $GITHUB_WORKSPACE/openwrt/.config $GITHUB_WORKSPACE/firmware/config.txt
-          grep -E "luci-theme-vantage|luci-app-vantage|ttyd|autoreboot|mt_wifi|turboacc" \
+          grep -E "luci-theme-vantage|luci-app-vantage|ttyd|autoreboot|mt_wifi|turboacc|mosdns|geoip|geosite|geo2txt" \
             $GITHUB_WORKSPACE/openwrt/bin/targets/mediatek/mt7981/*.manifest > $GITHUB_WORKSPACE/firmware/manifest-key-packages.txt || true
           cat $GITHUB_WORKSPACE/firmware/manifest-key-packages.txt
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NX30Pro-2410-Clean${{ env.FILE_DATE }}
+          name: NX30Pro-2410-CleanMosdns${{ env.FILE_DATE }}
           path: firmware/
