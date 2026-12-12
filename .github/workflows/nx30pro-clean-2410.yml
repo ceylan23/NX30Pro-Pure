@@ -25,8 +25,13 @@ name: NX30 Pro 24.10 Clean Build
 #   sbwml/packages_lang_golang 24.x (go1.24.13; mosdns go.mod
 #   needs >=1.24.9). Hardcoded plaintext fallbacks in the app
 #   (114.114.114.114/115.115, tls://8.8.8.8, tls://1.1.1.1) are
-#   sed-replaced with Ali/Tencent DoH so no plaintext upstream
-#   leaks past Guangdong Mobile interception by default.
+#   sed-replaced with DoH so no plaintext upstream leaks past
+#   Guangdong Mobile interception by default. Default upstream
+#   priority (user 2026-12-13, after ECS-subnet tests showed
+#   Tencent DoH polluting steamcommunity.com for Guangdong
+#   sources and Ali filtering it too, 360 clean): primary slots
+#   -> 360 DoH, secondary slots -> Ali DoH, Tencent not in
+#   defaults at all.
 # - NOTHING else added: no AdGuardHome/smartdns, no fwx,
 #   no kmod-mtd-rw, no crontab reboot hack (the autoreboot plugin
 #   covers scheduled reboot).
@@ -91,7 +96,7 @@ jobs:
           cp -r /tmp/luci-mosdns/geo2txt package/custom/mosdns/geo2txt
           # Kill hardcoded plaintext fallbacks (114 + Google/CF DoT
           # defaults): replace with Ali/Tencent DoH everywhere.
-          sed -i 's#114\.114\.114\.114#https://dns.alidns.com/dns-query#g; s#114\.114\.115\.115#https://doh.pub/dns-query#g; s#tls://8\.8\.8\.8#https://doh.pub/dns-query#g; s#tls://1\.1\.1\.1#https://dns.alidns.com/dns-query#g' \
+          sed -i 's#114\.114\.114\.114#https://doh.360.cn/dns-query#g; s#114\.114\.115\.115#https://dns.alidns.com/dns-query#g; s#tls://8\.8\.8\.8#https://doh.360.cn/dns-query#g; s#tls://1\.1\.1\.1#https://dns.alidns.com/dns-query#g' \
             package/custom/mosdns/luci-app-mosdns/root/etc/init.d/mosdns \
             package/custom/mosdns/luci-app-mosdns/root/etc/config/mosdns \
             package/custom/mosdns/luci-app-mosdns/root/etc/mosdns/config_custom.yaml
