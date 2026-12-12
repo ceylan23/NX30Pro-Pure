@@ -12,11 +12,21 @@ name: NX30 Pro 24.10 Clean Build
 #   (scheduled-reboot plugin, user 2026-11-06) and mosdns +
 #   luci-app-mosdns (user 2026-12-12, for DoH forwarding past
 #   Guangdong Mobile plaintext-DNS interception), with zh-cn i18n.
-#   mosdns binary from the immortalwrt 24.10 feed (5.3.3, known to
-#   build with the feed golang 1.23); luci-app-mosdns + geo2txt
-#   transplanted from sbwml/luci-app-mosdns v5 @a8a6caf and
-#   v2ray-geoip/geosite data packages from sbwml/v2ray-geodata
-#   @2e3845c (neither is in the 24.10 feeds).
+#   mosdns stack ALL from sbwml/luci-app-mosdns v5 @a8a6caf
+#   (mosdns 5.3.4 + luci-app-mosdns + geo2txt) plus
+#   v2ray-geoip/geosite from sbwml/v2ray-geodata @2e3845c.
+#   FIX 2026-12-13: the first mosdns build paired sbwml's LuCI app
+#   with the feed mosdns 5.3.3 binary; the app generates config
+#   using sbwml-only plugins (stats_api, adblock_set, log.size)
+#   that upstream 5.3.3 lacks, so mosdns FATAL-crashed on startup
+#   and stats/logs never worked. Now the binary is sbwml's patched
+#   5.3.4 (patches 207/209/216 add those plugins), feed mosdns is
+#   dropped, and feed golang 1.23 is replaced with
+#   sbwml/packages_lang_golang 24.x (go1.24.13; mosdns go.mod
+#   needs >=1.24.9). Hardcoded plaintext fallbacks in the app
+#   (114.114.114.114/115.115, tls://8.8.8.8, tls://1.1.1.1) are
+#   sed-replaced with Ali/Tencent DoH so no plaintext upstream
+#   leaks past Guangdong Mobile interception by default.
 # - NOTHING else added: no AdGuardHome/smartdns, no fwx,
 #   no kmod-mtd-rw, no crontab reboot hack (the autoreboot plugin
 #   covers scheduled reboot).
@@ -69,12 +79,24 @@ jobs:
           mkdir -p package/custom
           cp -r /tmp/vantage/luci-theme-vantage package/custom/luci-theme-vantage
           cp -r /tmp/vantage/luci-app-vantage package/custom/luci-app-vantage
-          # luci-app-mosdns + geo2txt from sbwml (v5 branch, pinned);
-          # the mosdns binary itself comes from the immortalwrt feed.
+          # Full sbwml mosdns stack (v5 branch, pinned): patched
+          # mosdns 5.3.4 binary + luci-app-mosdns + geo2txt, so the
+          # generated config's stats_api/adblock_set/log.size are
+          # supported by the binary (feed 5.3.3 FATAL-crashed).
           git clone https://github.com/sbwml/luci-app-mosdns.git /tmp/luci-mosdns
           git -C /tmp/luci-mosdns checkout -q a8a6caffe04167dbb17407a63463eb4ce7243873
-          cp -r /tmp/luci-mosdns/luci-app-mosdns package/custom/luci-app-mosdns
-          cp -r /tmp/luci-mosdns/geo2txt package/custom/geo2txt
+          mkdir -p package/custom/mosdns
+          cp -r /tmp/luci-mosdns/mosdns package/custom/mosdns/mosdns
+          cp -r /tmp/luci-mosdns/luci-app-mosdns package/custom/mosdns/luci-app-mosdns
+          cp -r /tmp/luci-mosdns/geo2txt package/custom/mosdns/geo2txt
+          # Kill hardcoded plaintext fallbacks (114 + Google/CF DoT
+          # defaults): replace with Ali/Tencent DoH everywhere.
+          sed -i 's#114\.114\.114\.114#https://dns.alidns.com/dns-query#g; s#114\.114\.115\.115#https://doh.pub/dns-query#g; s#tls://8\.8\.8\.8#https://doh.pub/dns-query#g; s#tls://1\.1\.1\.1#https://dns.alidns.com/dns-query#g' \
+            package/custom/mosdns/luci-app-mosdns/root/etc/init.d/mosdns \
+            package/custom/mosdns/luci-app-mosdns/root/etc/config/mosdns \
+            package/custom/mosdns/luci-app-mosdns/root/etc/mosdns/config_custom.yaml
+          if grep -rn "114\.114\|tls://8\.8\.8\.8" package/custom/mosdns/luci-app-mosdns/root/; then echo "ERROR: plaintext fallback remains"; exit 1; fi
+          echo "plaintext fallback check OK"
           # v2ray-geoip / v2ray-geosite data packages (luci-app-mosdns deps)
           git clone https://github.com/sbwml/v2ray-geodata.git /tmp/v2ray-geodata
           git -C /tmp/v2ray-geodata checkout -q 2e3845caae172326f02b3406048c7a3613f3dee5
@@ -87,6 +109,13 @@ jobs:
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          # sbwml mosdns 5.3.4 needs go >= 1.24.9 (feed has 1.23):
+          # swap in sbwml golang 24.x (go1.24.13), per sbwml README.
+          rm -rf feeds/packages/lang/golang
+          git clone -q --depth 1 -b 24.x https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
+          # Drop feed mosdns so only sbwml's patched package defines it.
+          rm -rf feeds/packages/net/mosdns package/feeds/packages/mosdns
+          ls feeds/packages/lang/golang/golang/Makefile package/custom/mosdns
 
       - name: Configure NX30 Pro only, clean 24.10 + vantage + ttyd
         run: |
