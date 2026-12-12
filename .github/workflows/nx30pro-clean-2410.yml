@@ -22,8 +22,9 @@ name: NX30 Pro 24.10 Clean Build
 #   and stats/logs never worked. Now the binary is sbwml's patched
 #   5.3.4 (patches 207/209/216 add those plugins), feed mosdns is
 #   dropped, and feed golang 1.23 is replaced with
-#   sbwml/packages_lang_golang 24.x (go1.24.13; mosdns go.mod
-#   needs >=1.24.9). Hardcoded plaintext fallbacks in the app
+#   sbwml/packages_lang_golang 26.x (go1.26.12; mosdns 5.3.4
+#   go.mod requires go >=1.26.0 -- run 49009443751 failed with
+#   go1.24.13 from the 24.x branch). Hardcoded plaintext fallbacks in the app
 #   (114.114.114.114/115.115, tls://8.8.8.8, tls://1.1.1.1) are
 #   sed-replaced with DoH so no plaintext upstream leaks past
 #   Guangdong Mobile interception by default. Default upstream
@@ -114,10 +115,10 @@ jobs:
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          # sbwml mosdns 5.3.4 needs go >= 1.24.9 (feed has 1.23):
-          # swap in sbwml golang 24.x (go1.24.13), per sbwml README.
+          # sbwml mosdns 5.3.4 go.mod requires go >= 1.26.0 (feed
+          # has 1.23): swap in sbwml golang 26.x (go1.26.12).
           rm -rf feeds/packages/lang/golang
-          git clone -q --depth 1 -b 24.x https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
+          git clone -q --depth 1 -b 26.x https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
           # Drop feed mosdns so only sbwml's patched package defines it.
           rm -rf feeds/packages/net/mosdns package/feeds/packages/mosdns
           ls feeds/packages/lang/golang/golang/Makefile package/custom/mosdns
