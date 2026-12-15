@@ -22,14 +22,18 @@ name: NX30 Pro 24.10 Clean Build
 #   below), binary -> /usr/bin/oxidns, webui ->
 #   /usr/share/oxidns/webui. Loyalsoldier geosite.dat embedded
 #   at /etc/oxidns/geosite.dat for cn/non-cn split.
-#   Preset /etc/oxidns/config.yaml (validated locally with
-#   oxidns v1.7.1 `check` + clean start/stop, 2026-12-15):
-#   cache + geosite-cn -> local (Ali DoQ + 360 DoH concurrent),
-#   else remote (360 DoH) + ip_selector tcp:443/80 probing,
-#   listen 127.0.0.1:5335, api/webui :9199. No plaintext
-#   upstream, no Tencent (pollutes steamcommunity). User edits
-#   remote upstream to his personal DoH in LuCI/WebUI after
-#   flashing (hostname not embedded). uci-defaults points
+#   Preset /etc/oxidns/config.yaml replicates the user's own
+#   mosdns settings from his 2026-12-15 screenshots, at his
+#   order ("按我这个原来的 dns 重新写一套自带的配置上去
+#   做到即刷即用"), validated locally with oxidns v1.7.1
+#   `check`: cache + geosite cn/apple-cn -> local (Ali DoQ,
+#   360 DoH, Tencent DoH, his personal DoH, concurrent 4),
+#   else remote (personal DoH, 23-4 DoH, dns1.top DoQ,
+#   concurrent 3) + prefer_ipv4 + ip_selector probing,
+#   bootstrap 119.29.29.29:53, listen 127.0.0.1:5335,
+#   api/webui :9199. NOTE: 23-4/dns1 polluted steamcommunity
+#   in his 2026-12-15 tests; kept because he ordered his
+#   config replicated as-is. uci-defaults points
 #   dnsmasq at 127.0.0.1#5335 (noresolv, cachesize 0) so DNS
 #   works out of the box like the mosdns build did.
 # - NOTHING else added: no AdGuardHome/smartdns, no fwx,
@@ -114,25 +118,38 @@ jobs:
               type: geosite
               args:
                 file: "/etc/oxidns/geosite.dat"
-                selectors: ["cn"]
+                selectors: ["cn", "apple-cn"]
             - tag: forward_local
               type: forward
               args:
-                concurrent: 2
+                concurrent: 4
                 upstreams:
                   - addr: "quic://dns.alidns.com"
+                    bootstrap: "119.29.29.29:53"
                   - addr: "https://doh.360.cn/dns-query"
+                    bootstrap: "119.29.29.29:53"
+                  - addr: "https://doh.pub/dns-query"
+                    bootstrap: "119.29.29.29:53"
+                  - addr: "https://4s1ql3.www.xlxbk.cn/dns-query"
+                    bootstrap: "119.29.29.29:53"
             - tag: forward_remote
               type: forward
               args:
-                concurrent: 1
+                concurrent: 3
                 upstreams:
-                  - addr: "https://doh.360.cn/dns-query"
+                  - addr: "https://4s1ql3.www.xlxbk.cn/dns-query"
+                    bootstrap: "119.29.29.29:53"
+                  - addr: "https://dns.23-4.cn/dns-query"
+                    bootstrap: "119.29.29.29:53"
+                  - addr: "quic://2026.dns1.top"
+                    bootstrap: "119.29.29.29:53"
             - tag: cache_main
               type: cache
               args:
                 size: 8192
                 lazy_cache_ttl: 86400
+            - tag: prefer_v4
+              type: prefer_ipv4
             - tag: ip_select
               type: ip_selector
               args:
@@ -149,6 +166,7 @@ jobs:
             - tag: remote_sequence
               type: sequence
               args:
+                - exec: $prefer_v4
                 - exec: $forward_remote
                 - exec: $ip_select
                 - exec: accept
