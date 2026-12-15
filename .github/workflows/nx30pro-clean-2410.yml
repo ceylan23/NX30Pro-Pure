@@ -30,7 +30,11 @@ name: NX30 Pro 24.10 Clean Build
 #   360 DoH, Tencent DoH, his personal DoH, concurrent 4),
 #   else remote (personal DoH, 23-4 DoH, dns1.top DoQ,
 #   concurrent 3) + prefer_ipv4 + ip_selector probing,
-#   bootstrap 119.29.29.29:53, listen 127.0.0.1:5335,
+#   bootstrap 119.29.29.29:53, local/remote fallback
+#   (threshold 1000ms), ip_selector top_n 3, geosite.dat
+#   weekly auto-update via download+cron+reload_provider
+#   (user approved all three 2026-12-15), listen
+#   127.0.0.1:5335,
 #   api/webui :9199. NOTE: 23-4/dns1 polluted steamcommunity
 #   in his 2026-12-15 tests; kept because he ordered his
 #   config replicated as-is. uci-defaults points
@@ -157,19 +161,57 @@ jobs:
                 probe_methods: ["tcp:443", "tcp:80"]
                 probe_timeout: 600
                 max_wait: 1000
-                top_n: 1
+                top_n: 3
+            - tag: fallback_local
+              type: fallback
+              args:
+                primary: "forward_local"
+                secondary: "forward_remote"
+                threshold: 1000
+            - tag: fallback_remote
+              type: fallback
+              args:
+                primary: "forward_remote"
+                secondary: "forward_local"
+                threshold: 1000
             - tag: local_sequence
               type: sequence
               args:
-                - exec: $forward_local
+                - exec: $fallback_local
                 - exec: accept
             - tag: remote_sequence
               type: sequence
               args:
                 - exec: $prefer_v4
-                - exec: $forward_remote
+                - exec: $fallback_remote
                 - exec: $ip_select
                 - exec: accept
+            - tag: geosite_download
+              type: download
+              args:
+                timeout: 120s
+                downloads:
+                  - url: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
+                    dir: "/etc/oxidns"
+                    filename: "geosite.dat"
+            - tag: geosite_reload
+              type: reload_provider
+              args:
+                - "$geosite_cn"
+            - tag: geosite_refresh
+              type: sequence
+              args:
+                - exec: "$geosite_download"
+                - exec: "$geosite_reload"
+            - tag: geosite_cron
+              type: cron
+              args:
+                timezone: "Asia/Shanghai"
+                jobs:
+                  - name: refresh_geosite
+                    interval: 168h
+                    executors:
+                      - "$geosite_refresh"
             - tag: main_sequence
               type: sequence
               args:
