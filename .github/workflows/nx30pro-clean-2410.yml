@@ -9,30 +9,29 @@ name: NX30 Pro 24.10 Clean Build
 # - ONLY additions on top of the base defconfig:
 #   luci-theme-vantage + luci-app-vantage (anothaDev),
 #   luci-app-ttyd + ttyd (web terminal), luci-app-autoreboot
-#   (scheduled-reboot plugin, user 2026-11-06) and mosdns +
-#   luci-app-mosdns (user 2026-12-12, for DoH forwarding past
-#   Guangdong Mobile plaintext-DNS interception), with zh-cn i18n.
-#   mosdns stack ALL from sbwml/luci-app-mosdns v5 @a8a6caf
-#   (mosdns 5.3.4 + luci-app-mosdns + geo2txt) plus
-#   v2ray-geoip/geosite from sbwml/v2ray-geodata @2e3845c.
-#   FIX 2026-12-13: the first mosdns build paired sbwml's LuCI app
-#   with the feed mosdns 5.3.3 binary; the app generates config
-#   using sbwml-only plugins (stats_api, adblock_set, log.size)
-#   that upstream 5.3.3 lacks, so mosdns FATAL-crashed on startup
-#   and stats/logs never worked. Now the binary is sbwml's patched
-#   5.3.4 (patches 207/209/216 add those plugins), feed mosdns is
-#   dropped, and feed golang 1.23 is replaced with
-#   sbwml/packages_lang_golang 26.x (go1.26.12; mosdns 5.3.4
-#   go.mod requires go >=1.26.0 -- run 49009443751 failed with
-#   go1.24.13 from the 24.x branch). Hardcoded plaintext fallbacks in the app
-#   (114.114.114.114/115.115, tls://8.8.8.8, tls://1.1.1.1) are
-#   sed-replaced with DoH so no plaintext upstream leaks past
-#   Guangdong Mobile interception by default. Default upstream
-#   priority (user 2026-12-13, after ECS-subnet tests showed
-#   Tencent DoH polluting steamcommunity.com for Guangdong
-#   sources and Ali filtering it too, 360 clean): primary slots
-#   -> 360 DoH, secondary slots -> Ali DoH, Tencent not in
-#   defaults at all.
+#   (scheduled-reboot plugin, user 2026-11-06) and OxiDNS +
+#   luci-app-oxidns (user 2026-12-15: "去掉 mosdns 采用
+#   svenshi/oxidns" -- mosdns stack removed entirely; OxiDNS
+#   chosen for built-in ip_selector latency probing of answer
+#   IPs, which mosdns lacks), with zh-cn i18n.
+#   luci-app-oxidns transplanted from svenshi/luci-app-oxidns
+#   @42f83ad (the app alone does NOT bundle the core; it normally
+#   downloads it from GitHub Releases at runtime). So the core
+#   is embedded at build time: oxidns v1.7.1 full
+#   aarch64-unknown-linux-musl release tarball (sha256 pinned
+#   below), binary -> /usr/bin/oxidns, webui ->
+#   /usr/share/oxidns/webui. Loyalsoldier geosite.dat embedded
+#   at /etc/oxidns/geosite.dat for cn/non-cn split.
+#   Preset /etc/oxidns/config.yaml (validated locally with
+#   oxidns v1.7.1 `check` + clean start/stop, 2026-12-15):
+#   cache + geosite-cn -> local (Ali DoQ + 360 DoH concurrent),
+#   else remote (360 DoH) + ip_selector tcp:443/80 probing,
+#   listen 127.0.0.1:5335, api/webui :9199. No plaintext
+#   upstream, no Tencent (pollutes steamcommunity). User edits
+#   remote upstream to his personal DoH in LuCI/WebUI after
+#   flashing (hostname not embedded). uci-defaults points
+#   dnsmasq at 127.0.0.1#5335 (noresolv, cachesize 0) so DNS
+#   works out of the box like the mosdns build did.
 # - NOTHING else added: no AdGuardHome/smartdns, no fwx,
 #   no kmod-mtd-rw, no crontab reboot hack (the autoreboot plugin
 #   covers scheduled reboot).
@@ -78,36 +77,114 @@ jobs:
           ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
           cd openwrt && git rev-parse HEAD
 
-      - name: Add Vantage theme and mosdns LuCI app (source transplants)
+      - name: Add Vantage theme and OxiDNS (LuCI app + embedded core)
         run: |
           cd openwrt
           git clone --depth 1 https://github.com/anothaDev/luci-theme-vantage.git /tmp/vantage
           mkdir -p package/custom
           cp -r /tmp/vantage/luci-theme-vantage package/custom/luci-theme-vantage
           cp -r /tmp/vantage/luci-app-vantage package/custom/luci-app-vantage
-          # Full sbwml mosdns stack (v5 branch, pinned): patched
-          # mosdns 5.3.4 binary + luci-app-mosdns + geo2txt, so the
-          # generated config's stats_api/adblock_set/log.size are
-          # supported by the binary (feed 5.3.3 FATAL-crashed).
-          git clone https://github.com/sbwml/luci-app-mosdns.git /tmp/luci-mosdns
-          git -C /tmp/luci-mosdns checkout -q a8a6caffe04167dbb17407a63463eb4ce7243873
-          mkdir -p package/custom/mosdns
-          cp -r /tmp/luci-mosdns/mosdns package/custom/mosdns/mosdns
-          cp -r /tmp/luci-mosdns/luci-app-mosdns package/custom/mosdns/luci-app-mosdns
-          cp -r /tmp/luci-mosdns/geo2txt package/custom/mosdns/geo2txt
-          # Kill hardcoded plaintext fallbacks (114 + Google/CF DoT
-          # defaults): replace with Ali/Tencent DoH everywhere.
-          sed -i 's#114\.114\.114\.114#https://doh.360.cn/dns-query#g; s#114\.114\.115\.115#https://dns.alidns.com/dns-query#g; s#tls://8\.8\.8\.8#https://doh.360.cn/dns-query#g; s#tls://1\.1\.1\.1#https://dns.alidns.com/dns-query#g' \
-            package/custom/mosdns/luci-app-mosdns/root/etc/init.d/mosdns \
-            package/custom/mosdns/luci-app-mosdns/root/etc/config/mosdns \
-            package/custom/mosdns/luci-app-mosdns/root/etc/mosdns/config_custom.yaml
-          if grep -rn "114\.114\|tls://8\.8\.8\.8" package/custom/mosdns/luci-app-mosdns/root/; then echo "ERROR: plaintext fallback remains"; exit 1; fi
-          echo "plaintext fallback check OK"
-          # v2ray-geoip / v2ray-geosite data packages (luci-app-mosdns deps)
-          git clone https://github.com/sbwml/v2ray-geodata.git /tmp/v2ray-geodata
-          git -C /tmp/v2ray-geodata checkout -q 2e3845caae172326f02b3406048c7a3613f3dee5
-          cp -r /tmp/v2ray-geodata package/custom/v2ray-geodata
-          rm -rf package/custom/v2ray-geodata/.git
+          # luci-app-oxidns (pinned); repo root is the package.
+          git clone https://github.com/svenshi/luci-app-oxidns.git /tmp/luci-oxidns
+          git -C /tmp/luci-oxidns checkout -q 42f83ad080a30edc613047079747289dee28d726
+          cp -r /tmp/luci-oxidns package/custom/luci-app-oxidns
+          rm -rf package/custom/luci-app-oxidns/.git
+          # Embed OxiDNS core v1.7.1 (full, aarch64 musl) + webui.
+          curl -fsSL -o /tmp/oxidns-core.tar.gz https://github.com/svenshi/oxidns/releases/download/v1.7.1/oxidns-aarch64-unknown-linux-musl.tar.gz
+          echo "2e58721f840c3a4f1b92ed953857f14a65d2e825f8072917c262f7e34e2f21bd  /tmp/oxidns-core.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/oxidns-core files/usr/bin files/usr/share/oxidns files/etc/oxidns files/etc/uci-defaults
+          tar xzf /tmp/oxidns-core.tar.gz -C /tmp/oxidns-core
+          install -m 0755 /tmp/oxidns-core/oxidns files/usr/bin/oxidns
+          cp -r /tmp/oxidns-core/webui files/usr/share/oxidns/webui
+          # geosite.dat for cn/non-cn split (Loyalsoldier).
+          curl -fsSL -o files/etc/oxidns/geosite.dat https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat
+          test -s files/etc/oxidns/geosite.dat
+          # Preset config: local Ali DoQ + 360 DoH, remote 360 DoH
+          # + ip_selector probing. No plaintext, no Tencent.
+          cat > files/etc/oxidns/config.yaml <<'YAML'
+          log:
+            level: info
+          api:
+            http:
+              listen: ":9199"
+              webui:
+                root: "/usr/share/oxidns/webui"
+          plugins:
+            - tag: geosite_cn
+              type: geosite
+              args:
+                file: "/etc/oxidns/geosite.dat"
+                selectors: ["cn"]
+            - tag: forward_local
+              type: forward
+              args:
+                concurrent: 2
+                upstreams:
+                  - addr: "quic://dns.alidns.com"
+                  - addr: "https://doh.360.cn/dns-query"
+            - tag: forward_remote
+              type: forward
+              args:
+                concurrent: 1
+                upstreams:
+                  - addr: "https://doh.360.cn/dns-query"
+            - tag: cache_main
+              type: cache
+              args:
+                size: 8192
+                lazy_cache_ttl: 86400
+            - tag: ip_select
+              type: ip_selector
+              args:
+                selection_mode: first_success
+                probe_methods: ["tcp:443", "tcp:80"]
+                probe_timeout: 600
+                max_wait: 1000
+                top_n: 1
+            - tag: local_sequence
+              type: sequence
+              args:
+                - exec: $forward_local
+                - exec: accept
+            - tag: remote_sequence
+              type: sequence
+              args:
+                - exec: $forward_remote
+                - exec: $ip_select
+                - exec: accept
+            - tag: main_sequence
+              type: sequence
+              args:
+                - exec: $cache_main
+                - matches: qname $geosite_cn
+                  exec: goto local_sequence
+                - exec: goto remote_sequence
+            - tag: udp_server
+              type: udp_server
+              args:
+                entry: main_sequence
+                listen: "127.0.0.1:5335"
+            - tag: tcp_server
+              type: tcp_server
+              args:
+                entry: main_sequence
+                listen: "127.0.0.1:5335"
+          YAML
+          # First boot: point dnsmasq at oxidns, enable service.
+          cat > files/etc/uci-defaults/99-oxidns-dnsmasq <<'EOS'
+          #!/bin/sh
+          uci -q batch <<'EOF'
+          set dhcp.@dnsmasq[0].noresolv='1'
+          set dhcp.@dnsmasq[0].cachesize='0'
+          del dhcp.@dnsmasq[0].server
+          add_list dhcp.@dnsmasq[0].server='127.0.0.1#5335'
+          commit dhcp
+          EOF
+          /etc/init.d/oxidns enable
+          exit 0
+          EOS
+          chmod +x files/etc/uci-defaults/99-oxidns-dnsmasq
+          ls -lh files/usr/bin/oxidns files/etc/oxidns/
           ls package/custom
 
       - name: Update and install feeds
@@ -115,13 +192,6 @@ jobs:
           cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          # sbwml mosdns 5.3.4 go.mod requires go >= 1.26.0 (feed
-          # has 1.23): swap in sbwml golang 26.x (go1.26.12).
-          rm -rf feeds/packages/lang/golang
-          git clone -q --depth 1 -b 26.x https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
-          # Drop feed mosdns so only sbwml's patched package defines it.
-          rm -rf feeds/packages/net/mosdns package/feeds/packages/mosdns
-          ls feeds/packages/lang/golang/golang/Makefile package/custom/mosdns
 
       - name: Configure NX30 Pro only, clean 24.10 + vantage + ttyd
         run: |
@@ -147,19 +217,18 @@ jobs:
           echo "CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-autoreboot=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y" >> .config
-          echo "CONFIG_PACKAGE_mosdns=y" >> .config
-          echo "CONFIG_PACKAGE_luci-app-mosdns=y" >> .config
-          echo "CONFIG_PACKAGE_luci-i18n-mosdns-zh-cn=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-oxidns=y" >> .config
+          echo "CONFIG_PACKAGE_luci-i18n-oxidns-zh-cn=y" >> .config
           echo "CONFIG_PACKAGE_luci-i18n-base-zh-cn=y" >> .config
           make defconfig
           echo "--- config check (any missing line fails the build) ---"
           grep -q "DEVICE_h3c_nx30pro=y" .config
           for s in kmod-mt_wifi kmod-mediatek_hnat kmod-warp luci-app-turboacc-mtk luci-app-mtwifi-cfg \
                    luci-theme-vantage luci-app-vantage luci-app-ttyd ttyd luci-app-autoreboot \
-                   mosdns luci-app-mosdns v2ray-geoip v2ray-geosite geo2txt; do
+                   luci-app-oxidns; do
             grep -q "CONFIG_PACKAGE_$s=y" .config || { echo "MISSING $s"; exit 1; }
           done
-          if grep -qE "PACKAGE_(luci-app-fwx|fwxd|kmod-fwx|adguardhome|luci-app-adguardhome|smartdns|luci-app-smartdns|luci-app-passwall|luci-app-ssr-plus|luci-theme-argon|kmod-mtd-rw)=y" .config; then echo "ERROR: non-clean package selected"; exit 1; fi
+          if grep -qE "PACKAGE_(luci-app-fwx|fwxd|kmod-fwx|adguardhome|luci-app-adguardhome|smartdns|luci-app-smartdns|luci-app-passwall|luci-app-ssr-plus|luci-theme-argon|kmod-mtd-rw|mosdns|luci-app-mosdns)=y" .config; then echo "ERROR: non-clean package selected"; exit 1; fi
           echo "clean check OK"
 
       - name: Download package
@@ -188,12 +257,12 @@ jobs:
           mkdir -p $GITHUB_WORKSPACE/firmware
           cp *h3c_nx30pro*squashfs-factory.bin *h3c_nx30pro*squashfs-sysupgrade.bin sha256sums.txt $GITHUB_WORKSPACE/firmware/
           cp $GITHUB_WORKSPACE/openwrt/.config $GITHUB_WORKSPACE/firmware/config.txt
-          grep -E "luci-theme-vantage|luci-app-vantage|ttyd|autoreboot|mt_wifi|turboacc|mosdns|geoip|geosite|geo2txt" \
+          grep -E "luci-theme-vantage|luci-app-vantage|ttyd|autoreboot|mt_wifi|turboacc|oxidns" \
             $GITHUB_WORKSPACE/openwrt/bin/targets/mediatek/mt7981/*.manifest > $GITHUB_WORKSPACE/firmware/manifest-key-packages.txt || true
           cat $GITHUB_WORKSPACE/firmware/manifest-key-packages.txt
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NX30Pro-2410-CleanMosdns${{ env.FILE_DATE }}
+          name: NX30Pro-2410-CleanOxiDNS${{ env.FILE_DATE }}
           path: firmware/
